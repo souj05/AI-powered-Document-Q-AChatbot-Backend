@@ -1,15 +1,37 @@
-"""Start file that leaves the original code unchanged: uvicorn serve:app"""
+"""Start file: uses Gemini for answers without changing the original code."""
 import os
+
+import requests
 from dotenv import load_dotenv
+from fastapi import HTTPException
 
 load_dotenv()  # must run before rag_pipeline reads the API keys
 
 import rag_pipeline
 
-# Optional: set GROQ_MODEL to replace the model named in rag_pipeline.py
-model = os.getenv("GROQ_MODEL")
-if model:
-    original = rag_pipeline.ChatGroq
-    rag_pipeline.ChatGroq = lambda **kw: original(**{**kw, "model": model})
+
+def generate_answer(query, context_chunks):
+    context = "\n\n".join(context_chunks)
+    prompt = (
+        "Answer the question using ONLY the context below. "
+        "If the answer isn't in the context, say you don't have enough information.\n\n"
+        f"Context:\n{context}\n\nQuestion: {query}"
+    )
+    res = requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        headers={"Authorization": f"Bearer {os.getenv('GEMINI_API_KEY')}"},
+        json={
+            "model": os.getenv("GEMINI_MODEL", "gemini-flash-latest"),
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=60,
+    )
+    if not res.ok:
+        print(res.status_code, res.text)  # shows the reason in Render logs
+        raise HTTPException(502, f"Gemini request failed ({res.status_code})")
+    return res.json()["choices"][0]["message"]["content"]
+
+
+rag_pipeline.generate_answer = generate_answer
 
 from main import app
